@@ -1,0 +1,41 @@
+# NVIDIA GPU Operator v26.7.3 (key paths checked against the chart's values.yaml).
+# The EKS AL2023 NVIDIA AMI ships the driver and the container toolkit, so the operator must not install them.
+
+driver:
+  enabled: false
+toolkit:
+  enabled: false
+
+devicePlugin:
+  enabled: true
+gfd:
+  enabled: true
+dcgmExporter:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+    # kube-prometheus-stack selects monitors from all namespaces (serviceMonitorSelectorNilUsesHelmValues: false).
+
+# One GPU per node, no partitioning: MIG and time-slicing off.
+mig:
+  strategy: single
+migManager:
+  enabled: false
+# No vGPU / sandbox (VM passthrough) workloads.
+sandboxWorkloads:
+  enabled: false
+
+# Controllers on the system node; the device plugin, GFD and DCGM exporter DaemonSets
+# only land on nodes that NFD labels with an NVIDIA GPU.
+operator:
+  nodeSelector:
+    role: system
+
+node-feature-discovery:
+  master:
+    nodeSelector:
+      role: system
+  gc:
+    nodeSelector:
+      role: system

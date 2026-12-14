@@ -1,0 +1,34 @@
+# Rendered by `make manifests` (envsubst) into .generated/manifests/ and applied with kubectl.
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+  csi.storage.k8s.io/fstype: ext4
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+---
+# RWX jobs storage for NeMo Helix. One EFS access point per PVC.
+# uid/gid 1000 matches the Helix API/controller user (chart podSecurityContext runAsUser/runAsGroup 1000);
+# the access point maps every client to it, so job pods with other UIDs can still write (check in T7).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: efs-sc
+provisioner: efs.csi.aws.com
+parameters:
+  provisioningMode: efs-ap
+  fileSystemId: ${efs_id}
+  directoryPerms: "700"
+  uid: "1000"
+  gid: "1000"
+  basePath: /nemo-helix
+reclaimPolicy: Delete
+volumeBindingMode: Immediate

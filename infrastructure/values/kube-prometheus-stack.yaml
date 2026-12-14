@@ -1,0 +1,141 @@
+# prometheus-community/kube-prometheus-stack 94.5.0.
+# Everything except the node-exporter DaemonSet runs on the system node.
+
+crds:
+  enabled: true
+
+prometheusOperator:
+  nodeSelector:
+    role: system
+  admissionWebhooks:
+    patch:
+      nodeSelector:
+        role: system
+
+kube-state-metrics:
+  nodeSelector:
+    role: system
+
+prometheus-node-exporter:
+  # DaemonSet on every node (no nodeSelector).
+  nodeSelector: {}
+
+# EKS manages the control plane; these targets are not scrapeable.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: true
+
+prometheus:
+  prometheusSpec:
+    nodeSelector:
+      role: system
+    retention: 15d
+    # Pick up ServiceMonitors / PodMonitors / rules from every namespace (DCGM exporter, OTel, Helix).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+    # vLLM pods of Helix model deployments. Helix sets no Prometheus annotations, so scrape every container
+    # port 8000 (vLLM's OpenAI server, which also serves /metrics) in the nemo-helix namespace.
+    # Port/labels: check on the first deployment in T9.
+    additionalScrapeConfigs:
+      - job_name: vllm
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [nemo-helix]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_container_port_number]
+            regex: "8000"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+
+alertmanager:
+  enabled: true
+  # No receivers: alerts are visible in the Alertmanager and Grafana UIs only.
+  alertmanagerSpec:
+    nodeSelector:
+      role: system
+
+grafana:
+  nodeSelector:
+    role: system
+  admin:
+    # Created by `make secrets` with a random password. Read it with the command connect.py prints.
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: gp3
+    accessModes: ["ReadWriteOnce"]
+    size: 10Gi
+  deploymentStrategy:
+    type: Recreate   # RWO volume: never run two Grafana pods at once
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+      defaultDatasourceEnabled: true
+
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+
+additionalPrometheusRulesMap:
+  nemo-helix:
+    groups:
+      - name: gpu
+        rules:
+          # DCGM_FI_DEV_XID_ERRORS is a gauge holding the last XID error code, so alert on changes
+          # rather than on increase().
+          - alert: GpuXidError
+            expr: changes(DCGM_FI_DEV_XID_ERRORS[5m]) > 0
+            labels:
+              severity: critical
+            annotations:
+              summary: "XID error on GPU {{ $labels.gpu }} of node {{ $labels.Hostname }}"
+              description: "Last XID code {{ $value }}. See https://docs.nvidia.com/deploy/xid-errors/"
+      - name: inference
+        rules:
+          # Threshold: 2 s p95 TTFT for 10 min. Change the number in this expression to tune it.
+          # Metric name per vLLM 0.32.
+          - alert: HighTimeToFirstToken
+            expr: histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m]))) > 2
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "vLLM p95 time to first token above 2 s"
+              description: "p95 TTFT is {{ $value | humanizeDuration }} over the last 5 minutes."

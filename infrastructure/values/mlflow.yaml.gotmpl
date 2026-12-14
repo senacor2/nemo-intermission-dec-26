@@ -1,0 +1,56 @@
+# community-charts/mlflow 1.11.7 (MLflow 3.16.0).
+# Backend store: chart-embedded Bitnami PostgreSQL on gp3. Its password lives in the Kubernetes secret
+# mlflow/mlflow-postgresql, created once by `make secrets` (never in git).
+# Artifacts: s3://<data_bucket>/mlflow/ through the server (--serve-artifacts), so laptops need no AWS access.
+
+fullnameOverride: mlflow   # Service: mlflow.mlflow.svc.cluster.local
+
+serviceAccount:
+  create: true
+  name: mlflow
+  annotations:
+    eks.amazonaws.com/role-arn: {{ .Values.mlflow_irsa_role_arn | quote }}
+
+service:
+  type: ClusterIP
+  port: 5000
+  containerPort: 5000
+
+nodeSelector:
+  role: system
+
+backendStore:
+  databaseMigration: true
+  databaseConnectionCheck: true
+
+postgresql:
+  enabled: true
+  auth:
+    username: mlflow
+    database: mlflow
+    existingSecret: mlflow-postgresql
+    secretKeys:
+      adminPasswordKey: postgres-password
+      userPasswordKey: password
+  primary:
+    nodeSelector:
+      role: system
+    persistence:
+      enabled: true
+      storageClass: gp3
+      size: 20Gi
+
+artifactRoot:
+  proxiedArtifactStorage: true
+  s3:
+    enabled: true
+    bucket: {{ .Values.data_bucket | quote }}
+    path: mlflow
+
+extraEnvVars:
+  AWS_DEFAULT_REGION: {{ .Values.region | quote }}
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi

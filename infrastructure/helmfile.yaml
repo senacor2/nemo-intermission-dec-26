@@ -1,0 +1,95 @@
+# One Helmfile for everything inside the cluster. Releases are grouped by the `tier` label;
+# the Makefile syncs them in phase order (addons -> observability -> helix).
+# Chart versions are exact pins.
+
+environments:
+  default:
+    values:
+      - .generated/outputs.yaml
+
+---
+helmDefaults:
+  wait: true
+  timeout: 1200
+  atomic: false
+  createNamespace: true
+
+repositories:
+  - name: nvidia
+    url: https://helm.ngc.nvidia.com/nvidia
+  - name: volcano-sh
+    url: https://volcano-sh.github.io/helm-charts
+  - name: prometheus-community
+    url: https://prometheus-community.github.io/helm-charts
+  - name: open-telemetry
+    url: https://open-telemetry.github.io/opentelemetry-helm-charts
+  - name: community-charts
+    url: https://community-charts.github.io/helm-charts
+  # Credentials from the environment: NEMO_HELIX_USERNAME / NEMO_HELIX_PASSWORD (set by the Makefile from NGC_API_KEY).
+  - name: nemo-helix
+    url: https://helm.ngc.nvidia.com/nvidia/nemo-helix
+
+releases:
+  - name: gpu-operator
+    namespace: gpu-operator
+    chart: nvidia/gpu-operator
+    version: v26.7.3
+    labels:
+      tier: addons
+    values:
+      - values/gpu-operator.yaml
+
+  # Helix's Volcano page pins v1.9.0 (installed there with kubectl apply of the installer YAML).
+  # The volcano-sh Helm chart 1.9.0 deploys the same v1.9.0 images.
+  - name: volcano
+    namespace: volcano-system
+    chart: volcano-sh/volcano
+    version: 1.9.0
+    labels:
+      tier: addons
+    values:
+      - values/volcano.yaml
+
+  - name: kube-prometheus-stack
+    namespace: monitoring
+    chart: prometheus-community/kube-prometheus-stack
+    version: 94.5.0
+    labels:
+      tier: observability
+    needs:
+      - gpu-operator/gpu-operator
+    values:
+      - values/kube-prometheus-stack.yaml
+
+  - name: otel-collector
+    namespace: monitoring
+    chart: open-telemetry/opentelemetry-collector
+    version: 0.184.3
+    labels:
+      tier: observability
+    needs:
+      - monitoring/kube-prometheus-stack
+    values:
+      - values/otel-collector.yaml
+
+  - name: mlflow
+    namespace: mlflow
+    chart: community-charts/mlflow
+    version: 1.11.7
+    labels:
+      tier: observability
+    values:
+      - values/mlflow.yaml.gotmpl
+
+  - name: nemo-helix
+    namespace: nemo-helix
+    chart: nemo-helix/nemo-helix
+    version: 0.11.0
+    labels:
+      tier: helix
+    needs:
+      - volcano-system/volcano
+      - monitoring/otel-collector
+      - mlflow/mlflow
+    values:
+      - values/nemo-helix.yaml.gotmpl

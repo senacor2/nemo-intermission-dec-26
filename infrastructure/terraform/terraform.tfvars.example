@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (gitignored) and fill in. `make tf-apply` reads it.
+
+# EKS Kubernetes version. 1.37 is on EKS standard support until 2027-12-01.
+kubernetes_version = "1.37"
+
+# Public IPs of everyone who runs kubectl / connect.py, one /32 per person.
+# Find yours with: curl -s https://checkip.amazonaws.com
+allowed_cidrs = [
+  "203.0.113.10/32", # alice
+  "198.51.100.20/32", # bob
+]
+
+# IAM principals (ideally the SSO roles people assume) that get cluster admin.
+# The identity that runs `terraform apply` gets admin automatically.
+# Find yours with: aws sts get-caller-identity  (for SSO use the role ARN, not the assumed-role session ARN:
+# arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<PermissionSet>_<id>)
+admin_principals = [
+  "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_AdministratorAccess_0123456789abcdef",
+]
+
+# Optional overrides (defaults shown)
+# name                 = "nemo-helix"
+# region               = "us-east-1"
+# node_az              = ""              # AZ for all nodes, e.g. "us-east-1d"; empty = first AZ of the region
+# gpu_instance_type    = "g6e.2xlarge"   # L40S 48 GB; g7e.2xlarge (96 GB) when it has capacity
+# train_node_count     = 1               # 0 = only the serving GPU node (no training jobs)
+# system_instance_type = "m7i.2xlarge"   # move to m7i.4xlarge if system pods do not fit
+# gpu_root_volume_gb   = 250
+# use_placement_group  = false
+# keep_efs             = false

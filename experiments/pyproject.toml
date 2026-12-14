@@ -1,0 +1,16 @@
+[project]
+name = "helix-experiments"
+version = "0.1.0"
+description = "Personal experiments against the shared NeMo Helix cluster"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    # Same SDK version as the platform (chart 0.11.0).
+    "nemo-helix[nemo-customizer-plugin,nemo-automodel-plugin,nemo-anonymizer-plugin,nemo-safe-synthesizer-plugin,nemo-evals-plugin,nhx-evals-sdk,nemo-data-designer-plugin,nemo-guardrails-plugin]==0.11.0",
+    # Client matches the MLflow 3.16.0 server (community-charts/mlflow 1.11.7).
+    "mlflow==3.16.0",
+    "jupyter==1.1.1",
+    "pandas==2.3.3",
+]
+
+[tool.uv]
+package = false

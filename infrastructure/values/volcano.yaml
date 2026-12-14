@@ -1,0 +1,9 @@
+# volcano-sh/volcano chart 1.9.0 (images v1.9.0). Key paths from the chart's values.yaml.
+basic:
+  image_tag_version: "v1.9.0"
+  image_pull_policy: IfNotPresent
+custom:
+  metrics_enable: false
+  # All Volcano components on the system node.
+  default_ns:
+    role: system

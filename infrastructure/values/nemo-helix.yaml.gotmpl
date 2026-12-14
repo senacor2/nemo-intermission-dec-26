@@ -1,0 +1,158 @@
+# NeMo Helix chart 0.11.0. Key paths from the Helm reference for v0.11:
+# https://docs.nvidia.com/nemo-helix/v0.11/documentation/kubernetes-deployment/helm/helm-reference.md
+# and the platform config reference (platformConfig.*):
+# https://docs.nvidia.com/nemo-helix/v0.11/documentation/kubernetes-deployment/config-reference.md
+
+# Secrets created by `make secrets`.
+existingSecret: ngc-api
+imagePullSecrets:
+  - name: nvcrimagepullsecret
+
+# Volcano runs multi-node Customizer jobs on the volcano_job backend.
+rbac:
+  volcanoEnabled: true
+
+# AWS mode needs EFA + Kyverno; out of scope. Multi-node jobs then use NCCL over TCP.
+multinodeNetworking:
+  aws:
+    enabled: false
+  azure:
+    enabled: false
+  gcp:
+    enabled: false
+  oci:
+    enabled: false
+
+# OpenTelemetry for every Helix service -> OTel Collector (gRPC 4317).
+telemetry:
+  OTEL_SDK_DISABLED: false
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring.svc.cluster.local:4317
+  OTEL_EXPORTER_OTLP_INSECURE: true
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+
+# Applied to every Helix deployment pod (chart key `env`).
+env:
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_LOGS_EXPORTER: otlp
+  # Platform-side default for Customizer's MLflow integration (jobs may also set tracking_uri).
+  MLFLOW_TRACKING_URI: http://mlflow.mlflow.svc.cluster.local:5000
+
+# Job storage: RWX on EFS.
+core:
+  storage:
+    storageClass: efs-sc
+    accessModes:
+      - ReadWriteMany
+    size: 200Gi
+  jobs:
+    serviceAccount:
+      create: true
+      name: nemo-helix-jobs
+      annotations:
+        eks.amazonaws.com/role-arn: {{ .Values.helix_irsa_role_arn | quote }}
+  controller:
+    serviceAccount:
+      create: true
+      name: nemo-helix-core-controller
+      annotations:
+        eks.amazonaws.com/role-arn: {{ .Values.helix_irsa_role_arn | quote }}
+    nodeSelector:
+      role: system
+  serviceMonitor:
+    enabled: true
+
+api:
+  serviceAccount:
+    create: true
+    name: nemo-helix-api
+    annotations:
+      eks.amazonaws.com/role-arn: {{ .Values.helix_irsa_role_arn | quote }}
+  nodeSelector:
+    role: system
+  serviceMonitor:
+    enabled: true
+
+postgresql:
+  persistence:
+    enabled: true
+    storageClass: gp3
+    size: 20Gi
+  nodeSelector:
+    role: system
+
+clickhouse:
+  persistence:
+    enabled: true
+    storageClass: gp3
+    size: 20Gi
+  nodeSelector:
+    role: system
+
+# Only rendered when auth is on; set anyway so it never lands on a GPU node.
+envoyProxy:
+  nodeSelector:
+    role: system
+
+platformSeedJob:
+  nodeSelector:
+    role: system
+
+# Pre-install hook that generates the platform secrets encryption key.
+secrets:
+  defaultEncryptionKey:
+    generated:
+      nodeSelector:
+        role: system
+
+platformConfig:
+  # Auth off (default). OIDC + RBAC is a later option (README).
+  auth:
+    enabled: false
+
+  # Files service on S3 via IRSA (boto3 credential chain), under s3://<bucket>/helix/.
+  files:
+    default_storage_config:
+      type: s3
+      bucket: {{ .Values.data_bucket | quote }}
+      prefix: helix
+      region: {{ .Values.region | quote }}
+      use_sdk_auth: true
+
+  # Placement: Helix does expose placement fields.
+  # Jobs: execution profiles take node_selector. GPU jobs -> training node; CPU jobs anywhere.
+  # Multi-node Customizer jobs use the `multinode` GPU profile on Volcano without a node selector,
+  # so they can span both GPU nodes. Check `nemo jobs list-execution-profiles` after install (T7).
+  jobs:
+    executors:
+      - provider: cpu
+        profile: default
+        backend: kubernetes_job
+        config: {}
+      - provider: gpu
+        profile: default
+        backend: kubernetes_job
+        config:
+          node_selector:
+            role: training
+      # NCCL settings live here because AutomodelJobInput has no per-job env field.
+      # No EFA: NCCL uses TCP sockets over the pod interface (VPC CNI: eth0).
+      # Helix 0.11.0 registers volcano_job only for provider gpu_distributed (nhx backends/registry.py);
+      # Automodel jobs with num_nodes > 1 compile to that provider with training.execution_profile as profile.
+      - provider: gpu_distributed
+        profile: multinode
+        backend: volcano_job
+        config:
+          env:
+            NCCL_DEBUG: INFO
+            NCCL_SOCKET_IFNAME: eth0
+            NCCL_IB_DISABLE: "1"
+
+  # Deployments (vLLM, model pullers): every model deployment goes to the serving node.
+  models:
+    controller:
+      backends:
+        deployments_plugin:
+          default_node_selector:
+            role: serving
+          default_storage_class: gp3
